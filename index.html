@@ -371,6 +371,8 @@ tr:hover td{background:var(--row-hover)}
   background:var(--card);border:1px solid var(--border);color:var(--sec);white-space:nowrap}
 .chip.up{background:var(--badge-long-bg);color:var(--badge-long-fg);border-color:transparent}
 .chip.down{background:var(--badge-short-bg);color:var(--badge-short-fg);border-color:transparent}
+.risk-in{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 4px 0 12px;border:1px solid var(--border2);border-radius:18px;background:var(--card);color:var(--sec);font:500 .8rem 'Google Sans',Roboto,sans-serif}
+.risk-in input{width:72px;height:26px;border:none;background:transparent;color:var(--text);font:inherit;outline:none;padding:0}
 .seg{display:inline-flex;border:1px solid var(--border2);border-radius:18px;overflow:hidden;background:var(--card)}
 .seg button{height:34px;padding:0 14px;border:none;background:transparent;color:var(--sec);font:500 .8rem 'Google Sans',Roboto,sans-serif;cursor:pointer;border-right:1px solid var(--border2)}
 .seg button:last-child{border-right:none}
@@ -817,7 +819,7 @@ tr:hover td{background:var(--row-hover)}
             <h2 id="calTitle" style="min-width:170px;text-align:center"></h2>
             <button class="btn btn-outline btn-icon" onclick="calNav(1)">&#8594;</button>
           </div>
-          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><div id="calSummary"></div><div id="calCharges"></div></div>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><div id="calSummary"></div><div id="calCharges" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"></div></div>
         </div>
         <div class="card-body">
           <div class="cal-legend" id="calLegend"></div>
@@ -884,6 +886,7 @@ let rawTrades = [];   // last rows exactly as the sheet returned them (what gets
 let imgFile = null;
 let editingTs = null;
 let inclCharges = localStorage.getItem('tj_incl_charges')==='1';   // Stats & Calendar P&L after Groww charges
+let defaultRisk = +localStorage.getItem('tj_default_risk') || 0;      // ₹ treated as 1R for trades without an SL
 let editingImg = { url:'', driveId:'' };
 
 const HEADERS = ['Timestamp','Date','Entry Time','Exit Time','Time Taken',
@@ -1520,10 +1523,20 @@ function mapTradeRow(r){
   t.netPnl=t.pnl===''?'':inclCharges?(+t.pnl-t.charges).toFixed(2):t.pnl;
   return t;
 }
-// R taken = P&L ÷ amount risked to the stop loss; null for open trades or trades without an SL.
+// R taken = P&L ÷ amount risked to the stop loss. Trades without an SL use the default
+// risk per trade (1R in ₹) when one is set; otherwise null, as are open trades.
 function tradeR(t){
-  const risk=Math.abs(+t.entry - +t.sl) * +t.qty;
-  return t.netPnl!=='' && t.sl!=='' && risk>0 ? +t.netPnl/risk : null;
+  if(t.netPnl==='') return null;
+  const risk=t.sl!==''?Math.abs(+t.entry - +t.sl) * +t.qty:defaultRisk;
+  return risk>0 ? +t.netPnl/risk : null;
+}
+function setDefaultRisk(v){
+  defaultRisk=Math.max(0,+v||0);
+  try{ defaultRisk?localStorage.setItem('tj_default_risk',defaultRisk):localStorage.removeItem('tj_default_risk'); }catch{}
+  renderCalendar();
+}
+function riskInput(){
+  return `<label class="risk-in" title="Risk per trade used as 1R for trades without a stop loss. Leave empty to skip those trades in R.">1R (no SL) ₹<input type="number" min="0" step="any" inputmode="decimal" placeholder="—" value="${defaultRisk||''}" onchange="setDefaultRisk(this.value)"></label>`;
 }
 function setInclCharges(on){
   inclCharges=on;
@@ -2361,7 +2374,7 @@ function renderStats(){
       <div class="kpi"><span>Win rate</span><b>${cnt(winRate,'pct')}</b></div>
       <div class="kpi"><span>Profit factor</span><b>${pf}</b></div>
       <div class="kpi"><span>Expectancy / trade</span><b class="${tone(expect)}">${cnt(expect,'rss')}</b></div>
-      <div class="kpi" title="Average P&amp;L per trade in multiples of the risk to its stop loss${avgR!==null&&rMults.length<closed.length?` — ${rMults.length} of ${closed.length} trades have an SL`:''}"><span>Avg R:R taken</span><b class="${avgR===null?'':tone(avgR)}">${avgR===null?'—':(avgR>=0?'+':'')+avgR.toFixed(2)+'R'}</b></div>
+      <div class="kpi" title="Average P&amp;L per trade in multiples of the risk to its stop loss${defaultRisk?` (₹${defaultRisk} = 1R without an SL)`:''}${avgR!==null&&rMults.length<closed.length?` — ${rMults.length} of ${closed.length} trades counted`:''}"><span>Avg R:R taken</span><b class="${avgR===null?'':tone(avgR)}">${avgR===null?'—':(avgR>=0?'+':'')+avgR.toFixed(2)+'R'}</b></div>
       <div class="kpi"><span>Best trade</span><b class="pos">${cnt(best,'rss')}</b></div>
       <div class="kpi"><span>Worst trade</span><b class="neg">${cnt(worst,'rss')}</b></div>
       <div class="kpi"><span>Max drawdown</span><b class="${maxDD?'neg':''}">${maxDD?'-'+rs(maxDD):'₹0'}</b></div>
@@ -2617,7 +2630,7 @@ function renderCalendar(){
     if(r!==null){ dayMap[d].r += r; dayMap[d].rN++; }
   });
 
-  document.getElementById('calCharges').innerHTML = chargesSeg();
+  document.getElementById('calCharges').innerHTML = chargesSeg() + riskInput();
 
   // monthly summary
   const mPnl = Object.values(dayMap).reduce((s,d)=>s+d.pnl,0);
@@ -2656,7 +2669,7 @@ function renderCalendar(){
       <div class="cal-num">${d}</div>
       ${data?`<div class="cal-pnl ${data.pnl>=0?'pos':'neg'}">${data.pnl>=0?'+':''}${data.pnl.toFixed(0)}</div>
       <div class="cal-cnt">${data.count} trade${data.count>1?'s':''}</div>
-      ${data.rN?`<div class="cal-r ${data.r>=0?'pos':'neg'}" title="Risk:reward taken — P&amp;L in multiples of risk to SL${data.rN<data.count?` (${data.rN} of ${data.count} trades have an SL)`:''}">${data.r>=0?'+':''}${data.r.toFixed(1)}R</div>`:''}`:nt?`<div class="cal-skip">No trade</div><div class="cal-cnt">${escHtml(NT_LABEL[nt.reason]||'Other')}</div>`:''}
+      ${data.rN?`<div class="cal-r ${data.r>=0?'pos':'neg'}" title="Risk:reward taken — P&amp;L in multiples of risk to SL${defaultRisk?` (₹${defaultRisk} = 1R for trades without an SL)`:''}${data.rN<data.count?` (${data.rN} of ${data.count} trades counted)`:''}">${data.r>=0?'+':''}${data.r.toFixed(1)}R</div>`:''}`:nt?`<div class="cal-skip">No trade</div><div class="cal-cnt">${escHtml(NT_LABEL[nt.reason]||'Other')}</div>`:''}
     </div>`;
   }
   document.getElementById('calGrid').innerHTML = html;
